@@ -188,6 +188,8 @@
 
   .tableWrap tbody {
     display: grid;
+    /* Long text is cut short rather than stretching the cards past the screen. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 

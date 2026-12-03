@@ -1,13 +1,15 @@
 // Builds the message shown to the user when a backend request fails, in plain words
 // instead of the backend's technical ones.
 
-const FIELD_LABELS = { name: "Your name", song_name: "The song name", url: "The link" };
+const FIELD_LABELS = { name: "Your name", song_name: "The song name", url: "The link", note: "The reason" };
 
 // Backend messages people can hit while adding songs, reworded.
 const FRIENDLY_DETAILS = {
     "Song exists in playlist": "That song is already in tonight's queue.",
     "This name is blacklisted": "This name can't add songs. Please talk to the host.",
-    "Song was removed for being too long": "That song was removed for being too long, so it can't be added again.",
+    "Song is blocked": "This song is blocked, so it can't be added. If you think this is a mistake, please talk to an exec or volunteer.",
+    "Song is already blocked": "That song is already blocked.",
+    "Blocked song not found": "That song isn't blocked any more; someone may have just unblocked it.",
     "Queue is closed": "The queue just closed, so no more songs can be added right now.",
     "Video is age-restricted": "That video is age-restricted on YouTube, so it can't be added. Try another upload of the same song.",
     // Someone else changed the queue first, say from another phone.

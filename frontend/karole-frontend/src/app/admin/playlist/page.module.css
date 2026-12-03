@@ -1,3 +1,16 @@
+/* Yellow like the Blocked songs box's title, which it jumps to. Doubled to win over the shared button. */
+.blockedJump.blockedJump {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+@media (hover: hover) {
+  .blockedJump.blockedJump:hover {
+    background: var(--yellow);
+    color: var(--navy);
+  }
+}
+
 .queueBar {
   display: flex;
   align-items: center;
@@ -166,7 +179,7 @@
 
 .noticeActions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -185,78 +198,25 @@
   color: var(--navy);
 }
 
-/* Songs deleted for being too long, listed so they can be unblocked. */
-.blocked {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin-top: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 18px 20px;
-  background: var(--surface);
+.noticeActions .danger {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
-.blocked h2 {
-  color: var(--yellow);
-  font-size: 18px;
+.noticeActions .danger:hover {
+  background: var(--danger);
+  color: var(--navy);
 }
 
-.blocked > p {
-  color: var(--text-muted);
-  font-size: 14px;
+.noticeActions .neutral {
+  border-color: var(--line-strong);
+  color: var(--text-soft);
 }
 
-.blocked ul {
-  display: grid;
-  gap: 8px;
-  list-style: none;
-}
-
-.blocked li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-}
-
-.blocked li div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.blocked li a {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.blocked li a:hover {
-  color: var(--light-blue);
-}
-
-.blocked li span {
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.blocked li button {
-  flex-shrink: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
-  padding: 7px 14px;
+.noticeActions .neutral:hover {
+  border-color: var(--text);
   background: transparent;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.blocked li button:hover {
-  border-color: var(--light-blue);
-  color: var(--light-blue);
+  color: var(--text);
 }
 
 /* Restoring a past session from the playlist log. */
@@ -308,7 +268,7 @@
 
 .restoreRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
 }
@@ -346,13 +306,13 @@
   color: var(--text);
 }
 
-.restoreRow button {
+.restoreRow .restoreButton {
   border-color: var(--light-grey);
   background: var(--light-grey);
   color: var(--navy);
 }
 
-.restoreRow button:hover:not(:disabled) {
+.restoreRow .restoreButton:hover:not(:disabled) {
   border-color: var(--light-blue);
   background: var(--light-blue);
   color: var(--navy);
@@ -362,7 +322,7 @@
   color: var(--yellow);
 }
 
-/* Phones: the menu takes the full width and Restore goes under it. */
+/* Phones: the menu takes the full width, with Restore and Close under it. */
 @media (max-width: 560px) {
   .restoreRow {
     grid-template-columns: minmax(0, 1fr);
@@ -485,6 +445,8 @@
   z-index: 50;
   display: grid;
   min-width: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -533,10 +495,41 @@
   background: var(--navy-deep);
 }
 
+/* Yellow for Block and Delete, red for both at once. */
+.menu .warn,
+.menu .warn:hover {
+  border-color: color-mix(in srgb, var(--yellow) 60%, transparent);
+  color: var(--yellow);
+}
+
 .menu .delete,
 .menu .delete:hover {
   border-color: color-mix(in srgb, var(--danger) 50%, transparent);
   color: var(--danger);
+}
+
+/* Smaller laptop windows and tablets: shorter titles, then no channel, so the queue fits without
+   scrolling sideways and each song's "..." stays on screen. */
+@media (max-width: 73.75rem) {
+  .channelName {
+    max-width: 7rem;
+  }
+
+  .songLink {
+    max-width: 15rem;
+  }
+}
+
+@media (max-width: 62.5rem) {
+  .channelCell {
+    display: none;
+  }
+}
+
+@media (max-width: 50rem) {
+  .songLink {
+    max-width: 11rem;
+  }
 }
 
 @media (pointer: coarse), (max-width: 720px) {
@@ -617,7 +610,7 @@
 }
 
 /* Small phones: the three numbers keep to one line each. */
-@media (max-width: 25rem) {
+@media (max-width: 28rem) {
   .stats {
     gap: 0.5rem;
   }
@@ -632,7 +625,8 @@
   }
 
   .stats dd {
-    font-size: 1.0625rem;
+    /* Small enough for hours, "1:23:45", on the narrowest. */
+    font-size: min(1.0625rem, 4.2vw);
   }
 
   .stats .statNote {

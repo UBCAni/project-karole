@@ -1,0 +1,33 @@
+/* Over the page, under the header and the song menus. */
+.jump {
+  position: fixed;
+  z-index: 8;
+  right: max(0.75rem, env(safe-area-inset-right));
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 0.5rem;
+}
+
+/* A bar along the bottom of the screen, such as the selected name's, has its own buttons there. */
+:global(body:has([data-bottom-bar])) .jump {
+  display: none;
+}
+
+.jump button {
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0.0625rem solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  box-shadow: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.35);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+@media (hover: hover) {
+  .jump button:hover {
+    border-color: var(--light-blue);
+    color: var(--light-blue);
+  }
+}

@@ -6,6 +6,7 @@ import { adminFetch } from "../../../lib/admin-auth";
 import { getErrorMessage, statusMessage } from "../../../lib/api-error";
 import { loadCombineQueues, saveCombineQueues } from "../../../lib/merge-queues";
 import AdminHeader from "../../../components/admin-header";
+import { ConfirmDialog } from "../../../components/dialog";
 import OverlayScrollbar from "../../../components/overlay-scrollbar";
 import ListResizeHandle from "../../../components/list-resize-handle";
 import shared from "../admin.module.css";
@@ -23,6 +24,52 @@ function NameColumns() {
     );
 }
 
+// What can be done to one name, and how its pop-up asks.
+const NAME_ACTIONS = {
+    "to-name": {
+        url: "/names/to_name",
+        method: "POST",
+        question: {
+            title: "Separate name",
+            action: "Separate",
+            busyAction: "Separating...",
+            tone: "go",
+        },
+    },
+    blacklist: {
+        url: "/names/blacklist",
+        method: "POST",
+        question: {
+            title: "Blacklist name",
+            text: "Songs can't be added under it.",
+            action: "Blacklist",
+            busyAction: "Saving...",
+            tone: "warn",
+        },
+    },
+    unblacklist: {
+        url: "/names/unblacklist",
+        method: "POST",
+        question: {
+            title: "Unblacklist name",
+            text: "Songs can be added under it again.",
+            action: "Unblacklist",
+            busyAction: "Saving...",
+            tone: "go",
+        },
+    },
+    delete: {
+        url: "/names/delete",
+        method: "DELETE",
+        question: {
+            title: "Delete name",
+            action: "Delete",
+            busyAction: "Deleting...",
+            tone: "danger",
+        },
+    },
+};
+
 export default function AdminNames() {
     const [names, setNames] = useState([]);
     const [newName, setNewName] = useState("");
@@ -32,7 +79,13 @@ export default function AdminNames() {
     const [message, setMessage] = useState("");
     const [draggedName, setDraggedName] = useState("");
     const [draggedIsPrimary, setDraggedIsPrimary] = useState(false);
+    // True once Merge into... is pressed: the next name pressed is the one to merge into.
+    const [merging, setMerging] = useState(false);
+    // The NAME_ACTIONS box a name is being dragged over, if it takes that name.
+    const [dropAction, setDropAction] = useState(null);
     const [combineQueues, setCombineQueues] = useState(true);
+    // What the pop-up is asking about, while it's open: ConfirmDialog's props.
+    const [confirmation, setConfirmation] = useState(null);
     const namesBodyRef = useRef(null);
     // The names list height the admin dragged to, in pixels, until the page reloads. Without one
     // the list uses its default height from the stylesheet.
@@ -66,17 +119,23 @@ export default function AdminNames() {
         saveCombineQueues(combine);
     }
 
-    async function request(url, options = {}) {
+    // Throws an error saying why if it didn't work; the pop-up shows it itself.
+    async function changeNames(url, options = {}) {
         setError("");
         setMessage("");
+        const response = await adminFetch(`${BACKEND_URI}${url}`, options);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(getErrorMessage(result, response));
+        }
+        await loadNames();
+        return result;
+    }
+
+    // The same, with the error shown on the page.
+    async function request(url, options) {
         try {
-            const response = await adminFetch(`${BACKEND_URI}${url}`, options);
-            const result = await response.json().catch(() => null);
-            if (!response.ok) {
-                throw new Error(getErrorMessage(result, response));
-            }
-            await loadNames();
-            return result;
+            return await changeNames(url, options);
         } catch (requestError) {
             setError(requestError.message);
             return null;
@@ -99,24 +158,35 @@ export default function AdminNames() {
         }
     }
 
-    async function flushNames() {
-        if (!window.confirm("WARNING: this permanently deletes every managed name.")) return;
-        await request("/names/flush", { method: "DELETE" });
+    function flushNames() {
+        setConfirmation({
+            title: "Flush names database",
+            text: "This permanently deletes every managed name.",
+            action: "Flush names",
+            busyAction: "Flushing...",
+            tone: "danger",
+            onConfirm: () => changeNames("/names/flush", { method: "DELETE" }),
+        });
     }
 
     function startDrag(name, isPrimary) {
         setDraggedName(name);
         setDraggedIsPrimary(isPrimary);
+        setMerging(false);
     }
 
     function endDrag() {
         setDraggedName("");
         setDraggedIsPrimary(false);
+        setMerging(false);
+        setDropAction(null);
     }
 
     // Touch screens can't drag, so tapping a name selects it instead, and the bar at the
     // bottom of the screen offers the same actions as the drop zones.
     function toggleSelect(event, name, isPrimary) {
+        // While merging, pressing another name counts as pressing its row (see mergeIntoRow).
+        if (merging && name !== draggedName) return;
         event.stopPropagation();
         if (draggedName === name) {
             endDrag();
@@ -125,62 +195,95 @@ export default function AdminNames() {
         }
     }
 
-    function tapRow(targetName) {
-        if (!draggedIsPrimary || draggedName === targetName) return;
-        if (!window.confirm(`Make "${draggedName}" an alternate of "${targetName}"?`)) return;
-        convertToAlternative(targetName);
-    }
-
-    function confirmDelete() {
-        if (!window.confirm(`Delete "${draggedName}"?`)) return;
-        dropAction("delete");
-    }
-
-    async function convertToAlternative(targetName) {
-        if (!draggedName || !draggedIsPrimary || draggedName === targetName) return;
-        await request(`/names/to_alt?combine_queues=${combineQueues}`, {
+    async function mergeNames(name, targetName) {
+        await changeNames(`/names/to_alt?combine_queues=${combineQueues}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: targetName, name_alt: draggedName }),
+            body: JSON.stringify({ name: targetName, name_alt: name }),
         });
         endDrag();
     }
 
-    async function dropAction(action) {
-        if (!draggedName) return;
-        if (action === "to-name" && !draggedIsPrimary) {
-            await request("/names/to_name", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: draggedName }),
-            });
+    // Asks first, for a name dropped on a row, a row pressed while a name is selected, or a second
+    // name pressed after Merge into... (an alternate counts as its main name).
+    function mergeIntoRow(targetName) {
+        const name = draggedName;
+        if (!name || !draggedIsPrimary || name === targetName) return;
+        setConfirmation({
+            title: "Merge names",
+            text: `"${name}" becomes an alternate of "${targetName}".`,
+            action: "Merge",
+            busyAction: "Merging...",
+            tone: "go",
+            onConfirm: () => mergeNames(name, targetName),
+        });
+    }
+
+    // Why an action can't be done to the selected or dragged name, if it can't.
+    function whyNot(actionKey) {
+        const isBlacklisted = names.find((entry) => entry.name === draggedName)?.blacklist;
+        if (actionKey === "merge") {
+            if (!draggedIsPrimary) return "Already an alternate; separate it first";
+            if (names.length < 2) return "There's no other name";
         }
-        if (action === "blacklist") {
-            await request("/names/blacklist", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: draggedName }),
-            });
+        if (actionKey === "to-name" && draggedIsPrimary) return "Already a main name";
+        if (actionKey === "blacklist") {
+            if (!draggedIsPrimary) return "Only main names can be blacklisted";
+            if (isBlacklisted) return "Already blacklisted";
         }
-        if (action === "unblacklist") {
-            await request("/names/unblacklist", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: draggedName }),
-            });
+        if (actionKey === "unblacklist") {
+            if (!draggedIsPrimary) return "Only main names can be unblacklisted";
+            if (!isBlacklisted) return "Not blacklisted";
         }
-        if (action === "delete") {
-            await request("/names/delete", {
-                method: "DELETE",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: draggedName }),
-            });
-        }
-        endDrag();
+        return null;
+    }
+
+    // Asks first, for a name dropped on one of the NAME_ACTIONS or its button in the selection bar.
+    function confirmAction(actionKey) {
+        const name = draggedName;
+        if (!name || whyNot(actionKey)) return;
+        const { url, method, question } = NAME_ACTIONS[actionKey];
+        const mainName = names.find((entry) => entry.name_alt.includes(name))?.name;
+        setConfirmation({
+            ...question,
+            subject: name,
+            ...(actionKey === "to-name" && {
+                text: `It stops being an alternate of "${mainName}" and becomes a name of its own. Songs already in the queue stay under "${mainName}".`,
+            }),
+            onConfirm: async () => {
+                await changeNames(url, {
+                    method,
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name }),
+                });
+                endDrag();
+            },
+        });
     }
 
     function allowDrop(event) {
         event.preventDefault();
+    }
+
+    // What makes a box take the dragged name for one of the NAME_ACTIONS, and fill with the color of
+    // that action's pop-up while the name is over it. An action that can't be done to the name
+    // doesn't take it.
+    function dropZoneFor(actionKey) {
+        const fill = dropAction === actionKey ? styles[NAME_ACTIONS[actionKey].question.tone] : "";
+        const color = { blacklist: styles.blacklistZone, delete: styles.deleteZone }[actionKey] ?? "";
+        return {
+            className: `${styles.dropZone} ${color} ${fill}`,
+            onDragOver: (event) => {
+                if (!draggedName || whyNot(actionKey)) return;
+                allowDrop(event);
+                setDropAction(actionKey);
+            },
+            onDragLeave: () => setDropAction(null),
+            onDrop: () => {
+                setDropAction(null);
+                confirmAction(actionKey);
+            },
+        };
     }
 
     // Dragging a name near the top or bottom of the names list scrolls it, faster the closer
@@ -271,14 +374,14 @@ export default function AdminNames() {
                                                     key={entry.name_id}
                                                     className={draggedIsPrimary && draggedName !== entry.name ? styles.target : ""}
                                                     onDragOver={allowDrop}
-                                                    onDrop={() => convertToAlternative(entry.name)}
-                                                    onClick={() => tapRow(entry.name)}
+                                                    onDrop={() => mergeIntoRow(entry.name)}
+                                                    onClick={() => mergeIntoRow(entry.name)}
                                                 >
                                                     <td data-label="ID">{entry.name_id}</td>
                                                     <td className={shared.name} data-label="Name">
                                                         <button
                                                             type="button"
-                                                            className={`${styles.draggableName} ${draggedName === entry.name ? styles.selected : ""}`}
+                                                            className={`${styles.draggableName} ${draggedName === entry.name ? styles.selected : merging ? styles.mergeTarget : ""}`}
                                                             aria-pressed={draggedName === entry.name}
                                                             draggable
                                                             onClick={(event) => toggleSelect(event, entry.name, true)}
@@ -351,30 +454,30 @@ export default function AdminNames() {
                 </label>
 
                 <p className={styles.hint}>
-                    <span className={styles.dragHint}>Drag a name onto an action, or click a name to choose what to do with it.</span>
+                    <span className={styles.dragHint}>Drag a name onto another name to merge them, or onto an action. Or click a name to choose what to do with it.</span>
                     <span className={styles.tapHint}>Tap a name to choose what to do with it.</span>
                 </p>
                 <div className={styles.dropZones}>
-                    <div className={styles.dropZone} onDragOver={allowDrop} onDrop={() => dropAction("to-name")}>
-                        <strong>Alternative to name</strong>
-                        <span>Drop an alternate name here to promote it.</span>
+                    <div {...dropZoneFor("to-name")}>
+                        <strong>Separate</strong>
+                        <span>Drop an alternate name here to make it a name of its own.</span>
                     </div>
-                    <div className={styles.dropZone} onDragOver={allowDrop} onDrop={() => dropAction("blacklist")}>
+                    <div {...dropZoneFor("blacklist")}>
                         <strong>Blacklist</strong>
                         <span>Drop a primary name here.</span>
                     </div>
-                    <div className={styles.dropZone} onDragOver={allowDrop} onDrop={() => dropAction("unblacklist")}>
+                    <div {...dropZoneFor("unblacklist")}>
                         <strong>Unblacklist</strong>
                         <span>Drop a blacklisted name here.</span>
                     </div>
-                    <div className={`${styles.dropZone} ${styles.deleteZone}`} onDragOver={allowDrop} onDrop={() => dropAction("delete")}>
+                    <div {...dropZoneFor("delete")}>
                         <strong>Delete</strong>
                         <span>Drop any name here to remove it.</span>
                     </div>
                 </div>
 
                 {draggedName && (
-                    <div className={styles.selectionBar} role="region" aria-label="Selected name">
+                    <div className={styles.selectionBar} data-bottom-bar role="region" aria-label="Selected name">
                         <p>
                             <strong>{draggedName}</strong>
                             {draggedIsPrimary && (
@@ -382,31 +485,34 @@ export default function AdminNames() {
                                     {" · "}
                                     <span className={styles.pointerWord}>click</span>
                                     <span className={styles.touchWord}>tap</span>
-                                    {" another name's row to make it an alternate of that name"}
+                                    {merging ? " the name to merge it into" : " another name's row to merge it into that name"}
                                 </>
                             )}
                         </p>
-                        {/* The same four actions as the drop zones, in the same order. One that the
-                            drop zone wouldn't take for this name is shown disabled, with the reason. */}
+                        {/* Merging, then the same four actions as the drop zones, in the same order. One
+                            that can't be done to this name is shown disabled, with the reason. */}
                         <div className={styles.selectionActions}>
                             {[
-                                ["to-name", "Alternative to name", draggedIsPrimary && "Already a main name"],
-                                ["blacklist", "Blacklist", !draggedIsPrimary && "Only main names can be blacklisted"],
-                                ["unblacklist", "Unblacklist", !draggedIsPrimary && "Only main names can be unblacklisted"],
-                            ].map(([action, label, reason]) => (
+                                ["merge", "Merge into..."],
+                                ["to-name", "Separate"],
+                                ["blacklist", "Blacklist"],
+                                ["unblacklist", "Unblacklist"],
+                            ].map(([action, label]) => [action, label, whyNot(action)]).map(([action, label, reason]) => (
                                 <button
                                     type="button"
                                     key={action}
+                                    className={action === "blacklist" ? styles.blacklistAction : undefined}
                                     disabled={Boolean(reason)}
                                     title={reason || undefined}
                                     aria-label={reason ? `${label} (${reason})` : undefined}
-                                    onClick={() => dropAction(action)}
+                                    aria-pressed={action === "merge" ? merging : undefined}
+                                    onClick={() => (action === "merge" ? setMerging(!merging) : confirmAction(action))}
                                 >
                                     {label}
                                 </button>
                             ))}
-                            <button type="button" className={styles.deleteAction} onClick={confirmDelete}>Delete</button>
-                            <button type="button" className={styles.cancelAction} onClick={endDrag}>Cancel</button>
+                            <button type="button" className={styles.deleteAction} onClick={() => confirmAction("delete")}>Delete</button>
+                            <button type="button" onClick={endDrag}>Cancel</button>
                         </div>
                     </div>
                 )}
@@ -416,6 +522,9 @@ export default function AdminNames() {
                     <button className={shared.flushButton} onClick={flushNames}>Flush names database</button>
                 </div>
             </section>
+            {confirmation && (
+                <ConfirmDialog {...confirmation} onError={setError} onClose={() => setConfirmation(null)} />
+            )}
         </main>
     );
 }

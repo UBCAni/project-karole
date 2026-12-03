@@ -5,6 +5,10 @@ import { BACKEND_URI } from "../../../lib/config";
 import { adminFetch } from "../../../lib/admin-auth";
 import AdminHeader from "../../../components/admin-header";
 import SongThumbnail from "../../../components/song-thumbnail";
+import { BlockDialog } from "../../../components/block-dialog";
+import { ConfirmDialog } from "../../../components/dialog";
+import BlockedSongs from "../../../components/blocked-songs";
+import { scrollToElement } from "../../../components/page-jump";
 import QueueSettingsCard from "../../../components/queue-settings-card";
 import { useQueueSettings } from "../../../lib/use-queue-settings";
 import { fetchQueueFinished } from "../../../lib/use-playlist";
@@ -38,8 +42,13 @@ function formatDuration(totalSeconds) {
 
 export default function AdminPlaylist() {
     const [songs, setSongs] = useState([]);
-    // Songs deleted for being too long, which can't be added again until unblocked.
-    const [blocked, setBlocked] = useState([]);
+    // Blocked songs, which can't be added again until unblocked: null until they load.
+    const [blocked, setBlocked] = useState(null);
+    const [blockedFailed, setBlockedFailed] = useState(false);
+    // The queued song being blocked, while its pop-up is open.
+    const [blockTarget, setBlockTarget] = useState(null);
+    // What a pop-up is asking about, while one is open: ConfirmDialog's props.
+    const [confirmation, setConfirmation] = useState(null);
     // Past sessions that can be restored from the log: null until the admin asks for them.
     const [sessions, setSessions] = useState(null);
     const [restoreLine, setRestoreLine] = useState("");
@@ -106,6 +115,7 @@ export default function AdminPlaylist() {
                 if (isActive) {
                     if (screen) setMainScreen(screen);
                     if (blockedSongs) setBlocked(blockedSongs);
+                    setBlockedFailed(!blockedSongs);
                     setPlayback(stampClock(nextPlayback));
                     setFinished(queueFinished);
                     setSongs(playlist.sort((first, second) => first.order_num - second.order_num));
@@ -136,6 +146,7 @@ export default function AdminPlaylist() {
         setSongs((await response.json()).sort((first, second) => first.order_num - second.order_num));
         const blockedResponse = await adminFetch(`${BACKEND_URI}/playlist/blocked`, { cache: "no-store" });
         if (blockedResponse.ok) setBlocked(await blockedResponse.json());
+        setBlockedFailed(!blockedResponse.ok);
         // Deleting or re-queueing songs can change what is playing.
         await refreshPlayback();
     }
@@ -169,16 +180,22 @@ export default function AdminPlaylist() {
         }
     }
 
-    async function updatePlaylist(url, options) {
+    // Throws an error saying why if it didn't work; the pop-ups show it themselves.
+    async function changePlaylist(url, options) {
         setError("");
+        const response = await adminFetch(`${BACKEND_URI}${url}`, options);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(getErrorMessage(result, response));
+        }
+        await refreshPlaylist();
+        setOpenMenu(null);
+    }
+
+    // The same, with the error shown on the page.
+    async function updatePlaylist(url, options) {
         try {
-            const response = await adminFetch(`${BACKEND_URI}${url}`, options);
-            const result = await response.json().catch(() => null);
-            if (!response.ok) {
-                throw new Error(getErrorMessage(result, response));
-            }
-            await refreshPlaylist();
-            setOpenMenu(null);
+            await changePlaylist(url, options);
         } catch (requestError) {
             setError(requestError.message);
         }
@@ -230,13 +247,32 @@ export default function AdminPlaylist() {
     }
 
     function deleteSong(song) {
-        if (!window.confirm(`Delete "${song.youtube_title}" from the playlist?`)) return;
-        updatePlaylist(`/playlist/delete?playlist_id=${song.p_id}`, { method: "DELETE" });
+        setOpenMenu(null);
+        setConfirmation({
+            title: "Delete",
+            subject: song.youtube_title,
+            text: findBlocked(song)
+                ? "This removes it from the queue. It's blocked, so it can't be added again."
+                : "This removes it from the queue. It can be added again.",
+            action: "Delete",
+            busyAction: "Deleting...",
+            tone: "danger",
+            onConfirm: () => changePlaylist(`/playlist/delete?playlist_id=${song.p_id}`, { method: "DELETE" }),
+        });
     }
 
-    // Removes a too-long song and blocks it from being added again.
-    function deleteTooLong(song) {
-        updatePlaylist(`/playlist/delete_too_long?playlist_id=${song.p_id}`, { method: "DELETE" });
+    // Opens the pop-up that asks why and whether to delete it too; submitBlock then does it.
+    function blockSong(song) {
+        setOpenMenu(null);
+        setBlockTarget(song);
+    }
+
+    async function submitBlock(note, alsoDelete) {
+        await changePlaylist(`/playlist/block?playlist_id=${blockTarget.p_id}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ note, delete: alsoDelete }),
+        });
     }
 
     function unblock(blockedSong) {
@@ -258,22 +294,41 @@ export default function AdminPlaylist() {
         }
     }
 
-    async function restoreSession() {
+    function restoreSession() {
         const session = sessions?.find((entry) => String(entry.line) === restoreLine);
         if (!session) return;
-        if (!window.confirm(`Restore the session from ${describeSession(session)}? It comes back paused.`)) return;
-        await updatePlaylist(`/playlist/restore?line=${session.line}`, { method: "POST" });
-        // The restore is itself logged, so the list now has a newer entry.
-        await loadSessions();
+        setConfirmation({
+            title: "Restore session",
+            subject: describeSession(session),
+            text: "It comes back paused.",
+            action: "Restore",
+            busyAction: "Restoring...",
+            tone: "go",
+            onConfirm: async () => {
+                await changePlaylist(`/playlist/restore?line=${session.line}`, { method: "POST" });
+                // The restore is itself logged, so the list now has a newer entry.
+                await loadSessions();
+            },
+        });
     }
 
     function flushPlaylist() {
-        if (!window.confirm("WARNING: this permanently deletes every song in the playlist.")) return;
-        updatePlaylist("/playlist/flush", { method: "DELETE" });
+        setConfirmation({
+            title: "Flush playlist database",
+            text: "This permanently deletes every song in the playlist.",
+            action: "Flush playlist",
+            busyAction: "Flushing...",
+            tone: "danger",
+            onConfirm: () => changePlaylist("/playlist/flush", { method: "DELETE" }),
+        });
     }
 
     function updateTarget(songId, value) {
         setTargetPositions((current) => ({ ...current, [songId]: value }));
+    }
+
+    function findBlocked(song) {
+        return blocked?.find((blockedSong) => blockedSong.url_id === song.url_id);
     }
 
     // Time left counts the song playing now and everything after it.
@@ -310,6 +365,9 @@ export default function AdminPlaylist() {
                         <p className={shared.eyebrow}>Admin / Playlist</p>
                         <h1>Manage playlist</h1>
                     </div>
+                    <button className={`${shared.button} ${styles.blockedJump}`} type="button" onClick={() => scrollToElement("blocked-songs")}>
+                        Blocked songs{blocked?.length ? ` (${blocked.length})` : ""} ↓
+                    </button>
                 </div>
 
                 <div className={styles.queueBar}>
@@ -370,10 +428,13 @@ export default function AdminPlaylist() {
                             which is over the limit.
                         </p>
                         <div className={styles.noticeActions}>
-                            <button onClick={() => deleteTooLong(song)} title="Deletes it and blocks it from being added again">
-                                Delete song
+                            <button onClick={() => blockSong(song)} title="Stops it from being added again">
+                                Block
                             </button>
-                            <button onClick={() => updatePlaylist(`/playlist/keep?playlist_id=${song.p_id}`, { method: "POST" })}>
+                            <button className={styles.danger} onClick={() => deleteSong(song)} title="Deletes it; it can be added again">
+                                Delete
+                            </button>
+                            <button className={styles.neutral} onClick={() => updatePlaylist(`/playlist/keep?playlist_id=${song.p_id}`, { method: "POST" })}>
                                 Keep
                             </button>
                         </div>
@@ -388,7 +449,7 @@ export default function AdminPlaylist() {
                                 <tr>
                                     <th>Order</th>
                                     <th>Name</th>
-                                    <th>Channel</th>
+                                    <th className={styles.channelCell}>Channel</th>
                                     <th>YouTube Title</th>
                                     <th>Song Name</th>
                                     <th aria-label="Actions" />
@@ -458,10 +519,13 @@ export default function AdminPlaylist() {
                                             return;
                                         }
                                         const button = event.currentTarget.getBoundingClientRect();
-                                        // Open upwards when there isn't room below the button.
-                                        const upwards = button.bottom + 340 > window.innerHeight && button.top > 340;
+                                        // Open upwards when there isn't room below the button but there's
+                                        // more above; a menu taller than the room it has scrolls.
+                                        const roomBelow = window.innerHeight - button.bottom;
+                                        const upwards = roomBelow < 500 && button.top > roomBelow;
                                         setMenuPosition({
                                             right: Math.max(8, window.innerWidth - button.right),
+                                            maxHeight: (upwards ? button.top : roomBelow) - 14,
                                             ...(upwards
                                                 ? { bottom: window.innerHeight - button.top + 6 }
                                                 : { top: button.bottom + 6 }),
@@ -514,6 +578,13 @@ export default function AdminPlaylist() {
                                             />
                                             <button onClick={() => swapSong(song.p_id, targetPositions[`swap-${song.p_id}`])}>Swap</button>
                                         </label>
+                                        {findBlocked(song) ? (
+                                            <button onClick={() => unblock(findBlocked(song))}>Unblock</button>
+                                        ) : (
+                                            <button className={styles.warn} onClick={() => blockSong(song)} title="Stops it from being added again">
+                                                Block
+                                            </button>
+                                        )}
                                         <button className={styles.delete} onClick={() => deleteSong(song)}>Delete</button>
                                     </div>
                                 )}
@@ -525,30 +596,7 @@ export default function AdminPlaylist() {
                     </div>
                 )}
 
-                {blocked.length > 0 && (
-                    <div className={styles.blocked}>
-                        <h2>Blocked for being too long</h2>
-                        <p>Deleted from the warning above, so they can&apos;t be added again.</p>
-                        <ul>
-                            {blocked.map((blockedSong) => (
-                                <li key={blockedSong.url_id}>
-                                    <div>
-                                        <a href={blockedSong.url} target="_blank" rel="noreferrer">
-                                            {blockedSong.youtube_title}
-                                        </a>
-                                        <span>
-                                            {blockedSong.duration ? formatDuration(blockedSong.duration) : "Unknown length"}
-                                            {blockedSong.name && ` · added by ${blockedSong.name}`}
-                                        </span>
-                                    </div>
-                                    <button type="button" onClick={() => unblock(blockedSong)}>
-                                        Unblock
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                    </div>
-                )}
+                <BlockedSongs blocked={blocked} failed={blockedFailed} onChange={refreshPlaylist} />
 
                 <div className={styles.restore}>
                     <h2>Restore a previous session</h2>
@@ -559,7 +607,12 @@ export default function AdminPlaylist() {
                     {sessions === null && (
                         <button type="button" onClick={loadSessions}>Show previous sessions</button>
                     )}
-                    {sessions?.length === 0 && <p>There are no previous sessions in the log yet.</p>}
+                    {sessions?.length === 0 && (
+                        <>
+                            <p>There are no previous sessions in the log yet.</p>
+                            <button type="button" onClick={() => setSessions(null)}>Close</button>
+                        </>
+                    )}
                     {sessions?.length > 0 && (
                         <div className={styles.restoreRow}>
                             <select
@@ -573,9 +626,15 @@ export default function AdminPlaylist() {
                                     </option>
                                 ))}
                             </select>
-                            <button type="button" onClick={restoreSession} disabled={songs.length > 0}>
+                            <button
+                                className={styles.restoreButton}
+                                type="button"
+                                onClick={restoreSession}
+                                disabled={songs.length > 0}
+                            >
                                 Restore
                             </button>
+                            <button type="button" onClick={() => setSessions(null)}>Close</button>
                         </div>
                     )}
                     {sessions?.length > 0 && songs.length > 0 && (
@@ -592,6 +651,18 @@ export default function AdminPlaylist() {
                     </button>
                 </div>
             </section>
+            {blockTarget && (
+                <BlockDialog
+                    song={blockTarget.youtube_title}
+                    inQueue
+                    onSubmit={submitBlock}
+                    onError={setError}
+                    onClose={() => setBlockTarget(null)}
+                />
+            )}
+            {confirmation && (
+                <ConfirmDialog {...confirmation} onError={setError} onClose={() => setConfirmation(null)} />
+            )}
         </main>
     );
 }

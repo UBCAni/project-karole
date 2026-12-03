@@ -42,6 +42,10 @@
   font-size: 14px;
   font-weight: inherit;
   cursor: grab;
+  /* A layer of its own, so that what's dragged is the button's shape. Otherwise Chrome's picture of it is
+     a rectangle that includes the row behind its corners. */
+  position: relative;
+  z-index: 0;
 }
 
 /* Only with a real pointer: on touch screens a tap would leave it lit. */
@@ -58,6 +62,21 @@
   border-color: var(--light-grey);
   background: var(--light-grey);
   color: var(--navy);
+}
+
+/* The names that can be pressed after Merge into... */
+.mergeTarget {
+  border-style: solid;
+  border-color: var(--aqua);
+  color: var(--aqua);
+  cursor: copy;
+}
+
+@media (hover: hover) {
+  .mergeTarget:hover {
+    background: var(--aqua);
+    color: var(--navy);
+  }
 }
 
 /* While a primary name is selected, the other rows can receive it. */
@@ -114,6 +133,20 @@
     border-color: var(--light-blue);
     color: var(--light-blue);
   }
+}
+
+/* Merge into..., while it waits for the name. */
+.selectionActions button[aria-pressed="true"],
+.selectionActions button[aria-pressed="true"]:hover {
+  border-color: var(--aqua);
+  background: var(--aqua);
+  color: var(--navy);
+}
+
+.selectionActions .blacklistAction,
+.selectionActions .blacklistAction:hover {
+  border-color: var(--yellow);
+  color: var(--yellow);
 }
 
 .selectionActions .deleteAction,
@@ -205,12 +238,55 @@
   font-size: 13px;
 }
 
+.blacklistZone {
+  border-color: color-mix(in srgb, var(--yellow) 50%, transparent);
+}
+
+.blacklistZone strong {
+  color: var(--yellow);
+}
+
 .deleteZone {
   border-color: color-mix(in srgb, var(--danger) 50%, transparent);
 }
 
 .deleteZone strong {
   color: var(--danger);
+}
+
+@media (hover: hover) {
+  .blacklistZone:hover {
+    border-color: var(--yellow);
+  }
+
+  .deleteZone:hover {
+    border-color: var(--danger);
+  }
+}
+
+/* A name is being dragged over the box: it fills with the color of the pop-up it opens. The text
+   ignores the pointer so moving over it doesn't count as leaving the box. */
+.dropZone > * {
+  pointer-events: none;
+}
+
+.dropZone.go {
+  border-color: var(--aqua);
+  background: var(--aqua);
+}
+
+.dropZone.warn {
+  border-color: var(--yellow);
+  background: var(--yellow);
+}
+
+.dropZone.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.dropZone:is(.go, .warn, .danger) > * {
+  color: var(--navy);
 }
 
 @media (max-width: 860px) {
@@ -233,7 +309,7 @@
     display: inline;
   }
 
-  /* Two columns of thumb-sized buttons: the four actions, then Cancel across the bottom. */
+  /* Two columns of thumb-sized buttons. */
   .selectionActions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -245,10 +321,6 @@
     min-height: var(--tap);
     padding: 0.5rem 0.625rem;
     line-height: 1.2;
-  }
-
-  .selectionActions .cancelAction {
-    grid-column: 1 / -1;
   }
 
   .alternates {

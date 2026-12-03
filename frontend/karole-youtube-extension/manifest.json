@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Karole YouTube Controller",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "Lets the Karole player page open YouTube in its own window and control what plays there.",
   "permissions": [
     "storage"
@@ -45,6 +45,7 @@
     }
   ],
   "host_permissions": [
+    "https://www.youtube.com/*",
     "http://localhost/*",
     "http://localhost:3000/*",
     "http://127.0.0.1/*",

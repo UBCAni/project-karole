@@ -138,6 +138,59 @@ scripts/sample-backend.mjs      Stand-in backend with fake data, for working wit
   the setting; only an authenticated admin can change it. The Add song form also hides while
   the queue is closed, but the backend enforces the restriction.
 
+- **Blocking songs.** A blocked song can't be added to the queue, whichever link to that video is
+  used (another upload of the same song is a different video). On Admin → Playlist:
+  - **Block** (the song's "..." menu, or the warning above the queue when a song is too long): it can't
+    be added again, and it's deleted from the queue. To let it stay and play, turn off "Also delete it
+    from the queue" in the pop-up.
+  - **Delete** (same places): only deletes it; it can be added again.
+  - **Block any song, queued or not:** in the "Blocked songs" box below the queue, search
+    YouTube and pick the video (as on the Add page) or paste its link, then press Block. If it's
+    in the queue it's deleted from there too, unless the switch in the pop-up is off. Its title is
+    looked up; if that fails, the list shows the link.
+  - **Find a blocked song:** type part of its title, singer, link or reason in "Filter list".
+  - **Resize the list:** it starts small; drag the bar under it, double-click the bar to reset.
+  - **Reason:** every way of blocking opens a pop-up with a box for a reason (optional, up to 500
+    characters). The list shows its start; press Open to read all of it. It can't be changed until
+    you press Edit there, then Save. A song with none has Add reason instead. Only admins see it.
+  - **Unblock:** press Unblock in that box, or in the "..." menu if the song is in the queue.
+
+  The box is always shown, with why each song is blocked (too long, or by an admin). Singers who
+  try to add one are only told it's blocked, and to talk to an exec or volunteer if they think
+  that's a mistake. Block is yellow and Delete is red. Blocks
+  are kept in MongoDB (`blocked_song`), so they survive restarts and flushes. Restoring a past
+  session brings back its songs even if they've been blocked since. Routes: `POST /playlist/block`, `POST /playlist/block_link`
+  (both take `delete`, off if left out), `POST /playlist/blocked_note`, `GET` and `DELETE /playlist/blocked` (admin login needed).
+
+- **Merging and separating names.** On Admin → Names. A merged name becomes an alternate of the other
+  one, and its queued songs move there (see "Combine queues when merging names" above).
+  - **To merge with buttons:** click or tap the name to merge away, press Merge into..., click or tap the
+    name to keep, then press Merge in the pop-up. Press Merge into... again to stop. Or, with the name
+    selected, press an empty part of the other name's row.
+  - **To merge by dragging** (not on touch screens): drop the name on the other name's row.
+  - **To separate them:** click or tap the alternate, then press Separate, or drag it onto Separate. Songs
+    already in the queue stay under the main name.
+  - Buttons that don't apply to the selected name are greyed out (Blacklist for a blacklisted name,
+    Unblacklist for an active one, and so on); hover over one to see why. Dragging follows the same rules:
+    a box fills with color while you drag a name over it (yellow for Blacklist, red for Delete, aqua for
+    the others), and one that stays empty doesn't take that name.
+
+- **Asking first.** Anything on the admin pages that asks before it happens uses the site's own pop-up
+  (`ConfirmDialog` in `components/dialog.js`) instead of the browser's: deleting a song, restoring a
+  session, both flushes, everything done to a name on Admin → Names (by dragging, clicking or tapping),
+  and Match, Ignore, Match all and Ignore all.
+  - **To go ahead:** press the button named after the action. If it didn't work, the pop-up says why.
+  - **To stop:** press Cancel, Escape, or anywhere outside the pop-up.
+  - The red ones (the flushes, deleting a song or a name, Ignore and Ignore all) start on Cancel, so pressing
+    Enter by mistake does nothing.
+
+- **Getting around a long page.** On every page except Add, the round ↑ and ↓ buttons in the
+  bottom-right corner go to the top or bottom from anywhere. Each hides near its own end of the page.
+  Both hide when the page fits on screen, and on Admin → Names while a name is selected, as its
+  buttons are there. On Admin → Playlist, "Blocked songs ↓" at the top goes to that box.
+  - **To take them off a page, or put them back:** add or remove its address in
+    `PAGES_WITHOUT_BUTTONS` at the top of `components/page-jump.js`.
+
 ## Helpers in `src/lib`
 
 | File | What it does |
@@ -226,7 +279,8 @@ comes back. The previous queue can be brought back from the admin Playlist page.
    been sung, and the song it was on, e.g. `Oct 18, 1:51 AM · 4 songs (1 sung) · on "seasons"`.
    The newest is at the top, and that's normally the one the server was running when it stopped.
 5. Click **Restore** and confirm. The songs, their order and the current song come back exactly
-   as they were. Playback is **paused**: press Play when you're ready.
+   as they were. Playback is **paused**: press Play when you're ready. Click **Close** to put
+   the list away, before or after restoring.
 
 People can carry on adding songs straight away; new songs line up after the restored ones as
 usual. Restoring is itself logged, so it's safe to restore again later if needed.
@@ -249,7 +303,7 @@ names are one person in the names list now, that person's next new song counts a
   song deleted) or the server restarts. The menu offers the last snapshot of each session (up to 30).
 - The log isn't committed to git (it's in `.gitignore`) and stays on the computer running the
   backend. Copy it somewhere to keep a backup; deleting it removes every restore point.
-- Names and songs blocked for being too long are in MongoDB, not the log, so they survive restarts
+- Names and blocked songs are in MongoDB, not the log, so they survive restarts
   on their own and still match a restored queue.
 - Older log lines use the field names from before the rename (`author`, `url_title`); restoring
   converts them, so older sessions restore too.

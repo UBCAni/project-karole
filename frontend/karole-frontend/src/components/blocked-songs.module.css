@@ -1,0 +1,275 @@
+.blocked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+  border: 0.0625rem solid var(--line);
+  border-radius: var(--radius);
+  padding: clamp(1rem, 3vw, 1.25rem) clamp(1rem, 3vw, 1.375rem);
+  background: var(--surface);
+  /* Clear of the sticky header when the page jumps here. */
+  scroll-margin-top: 7rem;
+}
+
+.blocked h2 {
+  color: var(--yellow);
+  font-size: clamp(0.9375rem, 4vw, 1.125rem);
+}
+
+.intro {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.form input {
+  /* Takes the row; on the narrowest phones Block moves below it and fills the width. */
+  flex: 999 1 12rem;
+  min-width: 0;
+  border: 0.0625rem solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  /* The same height as the search box above it (youtube-search.module.css). */
+  padding: 0.8125rem 0.875rem;
+  outline: none;
+  background: var(--navy-deep);
+  font-size: 1rem;
+}
+
+.form input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.form input:focus {
+  border-color: var(--aqua);
+}
+
+.form button,
+.unblock {
+  border: 0.0625rem solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-weight: 700;
+}
+
+.form button {
+  flex: 1 0 auto;
+  min-height: 2.75rem;
+  padding: 0 1.375rem;
+  font-size: 0.875rem;
+}
+
+.unblock {
+  padding: 0.4375rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.form button {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+/* One line of the reason, then "Open" in a pill like the Names page's statuses, or "Add reason" in
+   a dashed one, as it's still empty. All of it can be pressed. */
+.noteButton {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  margin-top: 0.25rem;
+  gap: 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  text-align: left;
+}
+
+.noteButton span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noteButton strong {
+  flex-shrink: 0;
+  border: 0.0625rem solid transparent;
+  border-radius: var(--radius-pill);
+  padding: 0.125rem 0.6875rem;
+  background: color-mix(in srgb, var(--aqua) 14%, transparent);
+  color: var(--aqua);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.noteButton.addNote strong {
+  border: 0.0625rem dashed var(--line-strong);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+.noteButton.phoneNote {
+  display: none;
+}
+
+@media (hover: hover) {
+  .form button:hover {
+    background: var(--yellow);
+    color: var(--navy);
+  }
+
+  .unblock:hover {
+    border-color: var(--light-blue);
+    color: var(--light-blue);
+  }
+
+  .noteButton:hover strong,
+  .noteButton.addNote:hover strong {
+    border-color: var(--aqua);
+    background: var(--aqua);
+    color: var(--navy);
+  }
+}
+
+.blocked .note,
+.blocked .filter {
+  margin-bottom: 0;
+}
+
+/* Small to start with, about three songs; the bar under it drags it taller. */
+.blocked .body {
+  max-height: 14rem;
+}
+
+/* tbody and the repeats here and below: the shared tables have a stronger rule for the last row. */
+.blocked .body.body tbody td {
+  padding-block: 0.5rem;
+}
+
+.reasonColumn {
+  width: 28%;
+}
+
+.lengthColumn {
+  width: 9.5rem;
+}
+
+.actionColumn {
+  width: 8.5rem;
+}
+
+.song {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.thumb {
+  flex-shrink: 0;
+  width: 5.5rem;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.5rem;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.125rem;
+  min-width: 0;
+  text-align: left;
+}
+
+.details a {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.details a:hover {
+  color: var(--light-blue);
+}
+
+.details span {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+/* On narrower screens the reason and length move under the title. */
+.details .phoneMeta {
+  display: none;
+}
+
+/* "By an admin · 1:00:00", going onto two lines without the dot when it doesn't fit: every part
+   has a dot before it, and the one starting each line is cut off. */
+.details .phoneMeta > span {
+  position: relative;
+  padding-left: 0.75rem;
+  white-space: nowrap;
+}
+
+.details .phoneMeta > span::before {
+  position: absolute;
+  left: 0;
+  width: 0.75rem;
+  content: "·";
+  text-align: center;
+}
+
+.actionCell {
+  text-align: right;
+}
+
+/* Not wide enough for four columns: just the song, with the rest under its title, and Unblock. */
+@media (max-width: 960px) {
+  /* Repeated so it also wins over the shared tables' phone rule for the last row. */
+  .blocked .wideCell.wideCell.wideCell {
+    display: none;
+  }
+
+  .details .phoneMeta {
+    display: flex;
+    flex-wrap: wrap;
+    margin-left: -0.75rem;
+    clip-path: inset(0 0 0 0.75rem);
+  }
+
+  .noteButton.phoneNote {
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* The site's header is two rows tall from here down. */
+@media (max-width: 767px) {
+  .blocked {
+    scroll-margin-top: 9rem;
+  }
+}
+
+/* Phones: the rows are cards, as in the other tables. */
+@media (max-width: 720px) {
+  .blocked .body {
+    max-height: 20rem;
+  }
+
+  .blocked .body.body .songCell,
+  .blocked .body.body .actionCell {
+    justify-content: flex-start;
+  }
+
+  .unblock {
+    width: 100%;
+  }
+}

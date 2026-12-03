@@ -1,4 +1,7 @@
 from models import (
+    BlockInput,
+    BlockNote,
+    BlockRequest,
     PlaylistInput,
     NameInput,
     PlaylistEntry,
@@ -15,6 +18,7 @@ from playlist.playlist_store import playlist_store, list_sessions, read_snapshot
 from pydantic import ValidationError
 from database import client
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import re
 import json
 import os
@@ -118,14 +122,67 @@ def lookup_with_api(video_id: str) -> dict | None:
     }
 
 
+def lookup_by_search(video_id: str) -> dict | None:
+    # A YouTube search for the link's video ID, the same kind of search as the Add page's "Search
+    # YouTube" box. YouTube often hides a video's length from servers on the video's own page, but
+    # its search results still show it. Only a result with exactly this ID is used, so it can never
+    # pick another video. Returns the same fields yt-dlp's lookup is read for, or None when the
+    # search fails, the video isn't in the results (say it's unlisted) or has no length (a live
+    # stream). Only used for the length: lookup_video still checks the link.
+    options = _yt_dlp_options()
+    # Flat: only the results page is read. The ID is in quotes so one starting with "-" isn't
+    # read as "leave out results with this word".
+    options["extract_flat"] = True
+    try:
+        results = _extract_info_with_auth_fallback(f'ytsearch{SEARCH_BY_ID_RESULT_COUNT}:"{video_id}"', options)
+    except Exception as error:
+        print(f"Song lookup {video_id}: the search for its ID failed ({type(error).__name__})", flush=True)
+        return None
+    for entry in (results or {}).get("entries") or []:
+        if not entry or entry.get("id") != video_id:
+            continue
+        if not entry.get("duration"):
+            return None
+        channel_id = entry.get("channel_id")
+        return {
+            "title": entry.get("title"),
+            "uploader": entry.get("channel") or entry.get("uploader"),
+            "duration": float(entry["duration"]),
+            "channel_url": entry.get("channel_url") or entry.get("uploader_url")
+            or (f"https://www.youtube.com/channel/{channel_id}" if channel_id else None),
+        }
+    return None
+
+
 def lookup_video(url: str, video_id: str) -> dict:
-    # The details for a song being added, trying in turn: yt-dlp, yt-dlp again with the cookies file
-    # (YTDLP_COOKIE_FILE, only if set), then yt-dlp's answer with no length (both refused, but it
-    # still read the title and channel from the page; all three in extract_video_info), YouTube's
-    # Data API (only with YOUTUBE_API_KEY), and finally nothing: an empty dict, so the song is added
-    # with the name the singer typed as its title and no channel or length (the YouTube window plays
-    # it by its ID anyway, and reports its length). Raises DownloadError for a video that doesn't
-    # exist or is age-restricted.
+    # The details for a song being added. Two lookups run at the same time:
+    # - The link, which decides whether the video can be added at all, trying in turn: yt-dlp,
+    #   yt-dlp again with the cookies file (YTDLP_COOKIE_FILE, only if set), then yt-dlp's answer
+    #   with no length (both refused, but it still read the title and channel from the page; those
+    #   three in extract_video_info), YouTube's Data API (only with YOUTUBE_API_KEY), and finally
+    #   nothing: an empty dict, so the song is added with the name the singer typed as its title
+    #   (the YouTube window plays it by its ID anyway, and reports its length). Raises
+    #   DownloadError for a video that doesn't exist or is age-restricted, which won't play.
+    # - A YouTube search for the link's video ID (lookup_by_search), whose length (and title and
+    #   channel, if the link got none) is used when the link's answer has no length. YouTube often
+    #   hides the length from servers on the video's page, but not in search results.
+    search = search_pool.submit(lookup_by_search, video_id)
+    info = lookup_link(url, video_id)
+    if has_length(info):
+        return info
+    try:
+        found = search.result(timeout=SEARCH_BY_ID_TIMEOUT_SECONDS)
+    except Exception:
+        found = None
+    if not found:
+        return info
+    print(f"Song lookup {video_id}: length found by searching YouTube for its ID", flush=True)
+    # The link's title and channel are kept when it has them; the search fills in the rest.
+    return {**found, **{key: value for key, value in info.items() if value}, "duration": found["duration"]}
+
+
+def lookup_link(url: str, video_id: str) -> dict:
+    # The link's part of lookup_video (see there).
     try:
         info = extract_video_info(url)
     except DownloadError as error:
@@ -250,12 +307,18 @@ async def prefetch_playback_formats(url: str) -> None:
         # Only a head start: the lookup runs again, and reports its error, when the song starts.
         pass
 
-# Songs the admin deleted for being too long. Kept in the database, unlike the playlist, so
-# they stay blocked from being added again after a restart.
+# Songs the admin blocked. Kept in the database, unlike the playlist, so they stay blocked from
+# being added after a restart.
 blocked_col = client["blocked_song"]
 
 # How many videos a search on the Add page returns.
 SEARCH_RESULT_COUNT = 10
+# How many results a search for one video's ID reads; that video is nearly always the first.
+SEARCH_BY_ID_RESULT_COUNT = 5
+# How long adding a song waits for that search once the link's lookup is done.
+SEARCH_BY_ID_TIMEOUT_SECONDS = 15
+# Runs those searches alongside the link's lookup, so adding a song takes no longer.
+search_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="search-by-id")
 
 def search_videos(query: str) -> list[dict]:
     options = _yt_dlp_options()
@@ -314,6 +377,55 @@ def hold_new_song(before_p_id: int | None, pause_before_songs: bool) -> None:
 async def is_queue_open() -> bool:
     return (await read_queue_settings())["open"]
 
+
+async def find_block(service: str | None, url_id: str | None) -> dict | None:
+    return await blocked_col.find_one({"service": service, "url_id": url_id})
+
+
+async def refuse_blocked(body: PlaylistInput) -> None:
+    # Never says why: that's for the admins.
+    if await find_block(body.service, body.url_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Song is blocked")
+
+
+async def save_block(song: PlaylistEntry | BlockInput, note: str = "") -> None:
+    # Under the same lock as adding a song, so it can't land between the check and the insert there.
+    queued = isinstance(song, PlaylistEntry)
+    async with queue_settings_lock:
+        await blocked_col.update_one(
+            {"service": song.service, "url_id": song.url_id},
+            {"$set": {
+                "service": song.service,
+                "url_id": song.url_id,
+                "url": song.url,
+                "youtube_title": song.youtube_title if queued else song.url,
+                "duration": song.duration if queued else None,
+                "name": song.name if queued else None,
+                "reason": "too_long" if queued and song.is_too_long else "admin",
+                "time": time.time(),
+                # Blocking a song again without typing a reason keeps the one it has.
+                **({"note": note} if note else {}),
+            }},
+            upsert=True,
+        )
+
+def remove_song(playlist_id: int, pause_before_songs: bool) -> PlaylistEntry | None:
+    before = current_p_id()
+    song = playlist_store.delete_song(playlist_id)
+    hold_new_song(before, pause_before_songs)
+    return song
+
+
+async def remove_blocked(service: str | None, url_id: str | None) -> bool:
+    # Run after the block is saved, as nobody can add the video from then on. Looked for by its video,
+    # so it's found wherever it was blocked from, and by now it may have been added or deleted.
+    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
+    removed = False
+    while song := playlist_store.find_song_by_url(service, url_id):
+        remove_song(song.p_id, pause_before_songs)
+        removed = True
+    return removed
+
 @router.get("/search")
 async def search(q: str = Query(min_length=1, max_length=100)) -> list[dict]:
     try:
@@ -330,8 +442,7 @@ async def add_song(body: PlaylistInput):
     if playlist_store.find_song_by_url(body.service, body.url_id):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Song exists in playlist")
     # Checked before the slow YouTube lookup below.
-    if await blocked_col.find_one({"service": body.service, "url_id": body.url_id}):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Song was removed for being too long")
+    await refuse_blocked(body)
 
     try:
         video_info = await asyncio.to_thread(lookup_video, body.url, body.url_id)
@@ -371,6 +482,8 @@ async def add_song(body: PlaylistInput):
     async with queue_settings_lock:
         if not await is_queue_open():
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Queue is closed")
+        # Again, in case it was blocked while YouTube was looked up.
+        await refuse_blocked(body)
         # Checked again just before inserting: two people adding the same video at once both
         # pass the check above while YouTube is looked up.
         if playlist_store.find_song_by_url(body.service, body.url_id):
@@ -583,10 +696,7 @@ async def flush_playlist() -> dict[str, str]:
 
 @router.delete("/delete", dependencies=[Depends(require_admin)])
 async def delete(playlist_id: int) -> PlaylistEntry:
-    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
-    before = current_p_id()
-    song = playlist_store.delete_song(playlist_id)
-    hold_new_song(before, pause_before_songs)
+    song = remove_song(playlist_id, (await read_queue_settings())["pause_before_songs"])
     if song is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -594,37 +704,69 @@ async def delete(playlist_id: int) -> PlaylistEntry:
         )
     return song
 
-@router.delete("/delete_too_long", dependencies=[Depends(require_admin)])
-async def delete_too_long(playlist_id: int) -> PlaylistEntry:
-    # Like /delete, but the song is also blocked from being added again (see blocked_col).
-    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
-    before = current_p_id()
-    song = playlist_store.delete_song(playlist_id)
-    hold_new_song(before, pause_before_songs)
-    if song is None:
+def find_queued_song(playlist_id: int) -> PlaylistEntry:
+    index = playlist_store.find_index(playlist_id)
+    if index is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Playlist entry not found",
         )
-    await blocked_col.update_one(
-        {"service": song.service, "url_id": song.url_id},
-        {"$set": {
-            "service": song.service,
-            "url_id": song.url_id,
-            "url": song.url,
-            "youtube_title": song.youtube_title,
-            "duration": song.duration,
-            "name": song.name,
-            "time": time.time(),
-        }},
-        upsert=True,
-    )
+    return playlist_store.songs[index]
+
+# Blocks a song in the queue. Without `delete` it stays and plays, but can't be added again.
+@router.post("/block", dependencies=[Depends(require_admin)])
+async def block(playlist_id: int, body: BlockRequest | None = None) -> PlaylistEntry:
+    song = find_queued_song(playlist_id)
+    body = body or BlockRequest()
+    # Blocked before it's deleted: if the database is down, the song isn't lost unblocked.
+    await save_block(song, body.note)
+    if body.delete:
+        await remove_blocked(song.service, song.url_id)
     return song
+
+# Blocks a video by its link, in the queue or not.
+@router.post("/block_link", dependencies=[Depends(require_admin)])
+async def block_link(body: BlockInput) -> dict[str, str | bool]:
+    queued = playlist_store.find_song_by_url(body.service, body.url_id)
+    # One that's blocked but still queued can be blocked again to delete it.
+    if await find_block(body.service, body.url_id) and not (queued and body.delete):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Song is already blocked")
+    # Blocked straight away, with the link as its title until the slow lookup finds the real one.
+    await save_block(queued or body, body.note)
+    deleted = body.delete and await remove_blocked(body.service, body.url_id)
+    if queued:
+        return {"youtube_title": queued.youtube_title, "deleted": deleted}
+    try:
+        video_info = await asyncio.to_thread(lookup_video, body.url, body.url_id)
+    except Exception:
+        # The title is only for the list, so the block stands without it.
+        video_info = {}
+    title = (video_info.get("title") or body.url)[:100]
+    # Not an upsert, so a song unblocked during the lookup stays unblocked.
+    await blocked_col.update_one(
+        {"service": body.service, "url_id": body.url_id},
+        {"$set": {"youtube_title": title, "duration": video_info.get("duration")}},
+    )
+    return {"youtube_title": title, "deleted": deleted}
+
+# The old name of /block with `delete`, kept for pages still open on the old version.
+@router.delete("/delete_too_long", dependencies=[Depends(require_admin)])
+async def delete_too_long(playlist_id: int) -> PlaylistEntry:
+    return await block(playlist_id, BlockRequest(delete=True))
 
 @router.get("/blocked", dependencies=[Depends(require_admin)])
 async def get_blocked() -> list[dict]:
     blocked = await blocked_col.find({}, {"_id": 0}).sort("time", -1).to_list()
-    return blocked
+    # Blocks saved before reasons existed were all for being too long.
+    return [{"reason": "too_long", "note": "", **song} for song in blocked]
+
+# Changes (or, left empty, clears) the reason typed for a blocked song.
+@router.post("/blocked_note", dependencies=[Depends(require_admin)])
+async def set_blocked_note(url_id: str, body: BlockNote) -> dict[str, str]:
+    result = await blocked_col.update_one({"url_id": url_id}, {"$set": {"note": body.note}})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Blocked song not found")
+    return {"note": body.note}
 
 @router.delete("/blocked", dependencies=[Depends(require_admin)])
 async def unblock(url_id: str) -> dict[str, str]:

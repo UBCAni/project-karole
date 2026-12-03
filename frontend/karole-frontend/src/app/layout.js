@@ -1,4 +1,5 @@
 import { Dela_Gothic_One, Figtree } from "next/font/google";
+import PageJump from "../components/page-jump";
 import "./globals.css";
 
 // The same pairing as ubcani.com: a chunky display face for headings, Figtree for everything else.
@@ -27,7 +28,10 @@ export const viewport = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${display.variable} ${body.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <PageJump />
+      </body>
     </html>
   );
 }

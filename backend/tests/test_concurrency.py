@@ -74,6 +74,10 @@ routes.read_queue_settings = fake_settings
 routes.blocked_col = NoBlockedSongs()
 REAL_EXTRACT_VIDEO_INFO = routes.extract_video_info
 routes.extract_video_info = fake_video_info
+# The search for a link's video ID finds nothing unless a test says otherwise, so the tests never
+# reach YouTube.
+REAL_LOOKUP_BY_SEARCH = routes.lookup_by_search
+routes.lookup_by_search = lambda video_id: None
 routes.extract_channel_icon_url = lambda url: None
 name_module.read_name = fake_read_name
 main.app.dependency_overrides[require_admin] = lambda: {"admin": True}
@@ -238,9 +242,129 @@ async def main_test() -> None:
     await position_test()
     await login_cookie_test()
     await main_screen_test()
+    await search_by_id_test()
     await add_fallback_test()
     await real_length_test()
     print("\nAll checks passed. Temporary logs were written to", LOG_DIR)
+
+
+async def search_by_id_test() -> None:
+    # Adding a song also searches YouTube for the link's video ID, taking only a result with exactly
+    # that ID and a length, and uses that length when the link's lookup has none.
+    from yt_dlp.utils import DownloadError
+
+    real = (routes.extract_video_info, routes.YoutubeDL, routes.urlopen)
+    environment = {key: os.environ.get(key) for key in ("YOUTUBE_API_KEY", "YTDLP_COOKIE_FILE")}
+    searches = []
+    results = {}
+
+    def unexpected_urlopen(*args, **kwargs):
+        raise AssertionError("The search test must not make a network request")
+
+    def entry(video_id, duration=233, **extra):
+        return {"id": video_id, "title": f"Title of {video_id}", "channel": "Search channel",
+                "channel_id": "UCsearch", "duration": duration, **extra}
+
+    class SearchYoutubeDL:
+        def __init__(self, options):
+            self.options = options
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def extract_info(self, url, download=False):
+            searches.append((url, self.options.get("extract_flat")))
+            if isinstance(results.get("answer"), Exception):
+                raise results["answer"]
+            return {"entries": results.get("answer", [])}
+
+    try:
+        os.environ["YOUTUBE_API_KEY"] = ""
+        os.environ["YTDLP_COOKIE_FILE"] = ""
+        routes.urlopen = unexpected_urlopen
+        routes.YoutubeDL = SearchYoutubeDL
+        print("Searching YouTube for the link's video ID")
+        results["answer"] = [entry("otherVideo1"), entry("-startsDash")]
+        info = REAL_LOOKUP_BY_SEARCH("-startsDash")
+        check(info is not None and info["duration"] == 233 and info["title"] == "Title of -startsDash"
+              and info["uploader"] == "Search channel", "takes the result with exactly that ID, not the first one")
+        check(info["channel_url"] == "https://www.youtube.com/channel/UCsearch", "the channel link is built for its icon")
+        check(searches[-1] == ('ytsearch5:"-startsDash"', True),
+              "one flat search, with the ID in quotes (so a leading '-' isn't read as 'leave out')")
+        results["answer"] = [entry("otherVideo1"), entry("otherVideo2")]
+        check(REAL_LOOKUP_BY_SEARCH("unlisted001") is None, "not in the results (say it's unlisted): nothing")
+        results["answer"] = [entry("liveStream1", duration=None, live_status="is_live")]
+        check(REAL_LOOKUP_BY_SEARCH("liveStream1") is None, "found but no length (a live stream): nothing")
+        results["answer"] = DownloadError("ERROR: Sign in to confirm you're not a bot")
+        check(REAL_LOOKUP_BY_SEARCH("blockedSrch") is None, "the search refused: nothing, no error")
+        results["answer"] = [None, {"id": "noLenField"}]
+        check(REAL_LOOKUP_BY_SEARCH("noLenField") is None, "odd results don't break it")
+
+        print("The search and the link lookup together")
+        routes.lookup_by_search = REAL_LOOKUP_BY_SEARCH
+        link = {"answer": {"title": "From the link", "duration": 200, "uploader": "Link channel"}}
+
+        def link_lookup(url):
+            if isinstance(link["answer"], Exception):
+                raise link["answer"]
+            return dict(link["answer"])
+
+        routes.extract_video_info = link_lookup
+        results["answer"] = [entry("bothLength1")]
+        info = routes.lookup_video("https://www.youtube.com/watch?v=bothLength1", "bothLength1")
+        check(info["duration"] == 200 and info["title"] == "From the link", "the link has a length: the link's answer is used")
+        link["answer"] = {"title": "From the page", "uploader": "Page channel", "duration": None}
+        results["answer"] = [entry("pageNoLen01")]
+        info = routes.lookup_video("https://www.youtube.com/watch?v=pageNoLen01", "pageNoLen01")
+        check(info["duration"] == 233 and info["title"] == "From the page" and info["uploader"] == "Page channel",
+              "the link has no length: the search's length, with the link's title and channel")
+        results["answer"] = []
+        info = routes.lookup_video("https://www.youtube.com/watch?v=pageNoLen02", "pageNoLen02")
+        check(info["title"] == "From the page" and not info.get("duration"), "neither has a length: the link's answer, no length")
+        link["answer"] = {"title": "Live now", "uploader": "Channel", "is_live": True}
+        results["answer"] = [entry("liveNowVid1")]
+        info = routes.lookup_video("https://www.youtube.com/watch?v=liveNowVid1", "liveNowVid1")
+        check(not info.get("duration"), "a live stream doesn't get a length from the search")
+        link["answer"] = DownloadError("ERROR: [youtube] x: Sign in to confirm you're not a bot")
+        results["answer"] = [entry("refusedLnk1")]
+        info = routes.lookup_video("https://www.youtube.com/watch?v=refusedLnk1", "refusedLnk1")
+        check(info["duration"] == 233 and info["title"] == "Title of refusedLnk1" and info["uploader"] == "Search channel",
+              "the link refused outright (no API key): the search's length, title and channel")
+        link["answer"] = DownloadError("ERROR: [youtube] x: Sign in to confirm your age")
+        results["answer"] = [entry("ageSearch01")]
+        try:
+            routes.lookup_video("https://www.youtube.com/watch?v=ageSearch01", "ageSearch01")
+            blocked = False
+        except DownloadError:
+            blocked = True
+        check(blocked, "age-restricted (from the link) is still refused, even when the search finds it")
+
+        transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            store = fresh_queue()
+            link["answer"] = {"title": "From the page", "uploader": "Page channel"}
+            results["answer"] = [entry("routeSearch")]
+            answer = await client.post("/playlist/add", json={
+                "url": "https://www.youtube.com/watch?v=routeSearch", "name": "Alex", "song_name": "Typed"})
+            song = [song for song in store.songs if song.url_id == "routeSearch"]
+            check(answer.status_code == 200 and song and song[0].duration == 233
+                  and song[0].youtube_title == "From the page" and song[0].url_creator == "Page channel",
+                  "a pasted link is added with the search's length")
+            link["answer"] = DownloadError("ERROR: [youtube] x: Sign in to confirm your age")
+            results["answer"] = [entry("routeAge001")]
+            answer = await client.post("/playlist/add", json={
+                "url": "https://www.youtube.com/watch?v=routeAge001", "name": "Alex", "song_name": "Typed"})
+            check(answer.status_code == 400 and answer.json()["detail"] == "Video is age-restricted"
+                  and not [song for song in store.songs if song.url_id == "routeAge001"],
+                  "an age-restricted link gets the age-restricted message and isn't added")
+    finally:
+        routes.extract_video_info, routes.YoutubeDL, routes.urlopen = real
+        routes.lookup_by_search = lambda video_id: None
+        for key, value in environment.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 async def add_fallback_test() -> None:

@@ -368,10 +368,10 @@ export default function WindowPlayer({
                                 onClick={onTogglePauseBeforeSongs}
                                 aria-checked={Boolean(pauseBeforeSongs)}
                                 disabled={!settingsLoaded}
+                                title="New songs wait at the start until you press Play"
                             >
                                 Start each song paused: {pauseBeforeSongs ? "on" : "off"}
                             </button>
-                            <span className={styles.settingHint}>New songs wait at the start until you press Play</span>
                         </div>
                         <div className={styles.settingRow}>
                             <button
@@ -381,6 +381,7 @@ export default function WindowPlayer({
                                 onClick={onToggleAutoPlay}
                                 aria-checked={Boolean(pauseBeforeSongs && autoPlay)}
                                 disabled={!pauseBeforeSongs || !settingsLoaded}
+                                title="Songs start paused, then play automatically after the set delay. Pressing Play or Pause stops the countdown."
                             >
                                 Auto-play after a delay: {pauseBeforeSongs && autoPlay ? "on" : "off"}
                             </button>
@@ -389,9 +390,6 @@ export default function WindowPlayer({
                                 disabled={!pauseBeforeSongs || !autoPlay || !settingsLoaded}
                                 onSave={onSaveAutoPlaySeconds}
                             />
-                            <span className={styles.settingHint}>
-                                Songs start paused, then play automatically after the set delay. Pressing Play or Pause stops the countdown.
-                            </span>
                         </div>
                     </div>
                 </div>

@@ -163,3 +163,7 @@ event: keep only one copy of the site open on the screen's laptop.
 Since 1.8.3 the position reports also carry the song's real length. A song added without one (when
 nothing could look the video up) gets it filled in on the site as soon as it plays, so the time
 totals stop estimating it.
+
+Since 1.8.4 the extension has access to `https://www.youtube.com/*` again (`host_permissions`). Without
+it Chrome hides the YouTube window's address from the extension, so pausing from the Playlist page
+loaded the song again from the start, and auto-play then played it. Keep that line in the manifest.

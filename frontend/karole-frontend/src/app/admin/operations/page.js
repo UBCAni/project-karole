@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { BACKEND_URI } from "../../../lib/config";
 import { adminFetch } from "../../../lib/admin-auth";
 import AdminHeader from "../../../components/admin-header";
+import { ConfirmDialog } from "../../../components/dialog";
 import shared from "../admin.module.css";
 import styles from "./page.module.css";
 import { getErrorMessage, statusMessage } from "../../../lib/api-error";
@@ -19,6 +20,8 @@ export default function AdminOperations() {
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
     const [combineQueues, setCombineQueues] = useState(true);
+    // What the pop-up is asking about, while it's open: ConfirmDialog's props.
+    const [confirmation, setConfirmation] = useState(null);
     // Counts list requests, so an older answer that arrives after a newer one is ignored.
     const latestLoad = useRef(0);
 
@@ -61,59 +64,75 @@ export default function AdminOperations() {
         saveCombineQueues(combine);
     }
 
-    async function runOperation(url, operationId, confirmation) {
-        if (confirmation && !window.confirm(confirmation)) return;
+    // Throws an error saying why if it didn't work, which the pop-up shows; otherwise doneMessage gets
+    // the backend's answer and says what to show on the page.
+    async function runOperation(url, options, doneMessage) {
         setError("");
         setMessage("");
-        try {
+        const response = await adminFetch(`${BACKEND_URI}/operation/${url}`, options);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(getErrorMessage(result, response));
+        }
+        await loadOperations();
+        setMessage(doneMessage(result));
+    }
+
+    function matchOperation(operation) {
+        setConfirmation({
+            title: "Match names",
+            text: `Match "${operation.name_alt}" as an alternate of "${operation.name}"?`,
+            action: "Match",
+            busyAction: "Matching...",
+            tone: "go",
             // Matching merges two names, so it follows the combine queues checkbox.
-            const query = url.includes("handle") ? `?combine_queues=${combineQueues}` : "";
-            const response = await adminFetch(`${BACKEND_URI}${url}${query}`, {
-                method: url.includes("delete") ? "DELETE" : "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ po_id: operationId }),
-            });
-            const result = await response.json().catch(() => null);
-            if (!response.ok) {
-                throw new Error(getErrorMessage(result, response));
-            }
-            await loadOperations();
-            setMessage(url.includes("handle") ? "Operation matched." : "Operation ignored.");
-        } catch (requestError) {
-            setError(requestError.message);
-        }
-    }
-
-    async function flushOperations() {
-        if (!window.confirm("WARNING: this permanently ignores every pending operation.")) return;
-        setError("");
-        try {
-            const response = await adminFetch(`${BACKEND_URI}/operation/flush`, { method: "DELETE" });
-            if (!response.ok) throw new Error(statusMessage(response.status));
-            await loadOperations();
-            setMessage("All pending operations ignored.");
-        } catch (requestError) {
-            setError(requestError.message);
-        }
-    }
-
-    async function matchAll() {
-        if (!window.confirm("Match every pending operation?")) return;
-        setError("");
-        setMessage("");
-        try {
-            const response = await adminFetch(`${BACKEND_URI}/operation/handle_all?combine_queues=${combineQueues}`, {
+            onConfirm: () => runOperation(`handle?combine_queues=${combineQueues}`, {
                 method: "POST",
-            });
-            const result = await response.json().catch(() => null);
-            if (!response.ok) {
-                throw new Error(getErrorMessage(result, response));
-            }
-            await loadOperations();
-            setMessage(`Matched ${result.length} pending operation${result.length === 1 ? "" : "s"}.`);
-        } catch (requestError) {
-            setError(requestError.message);
-        }
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ po_id: operation.po_id }),
+            }, () => "Operation matched."),
+        });
+    }
+
+    function ignoreOperation(operation) {
+        setConfirmation({
+            title: "Ignore operation",
+            text: `Ignore this pending operation for "${operation.name_alt}"?`,
+            action: "Ignore",
+            busyAction: "Ignoring...",
+            tone: "danger",
+            onConfirm: () => runOperation("delete", {
+                method: "DELETE",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ po_id: operation.po_id }),
+            }, () => "Operation ignored."),
+        });
+    }
+
+    function matchAll() {
+        setConfirmation({
+            title: "Match all",
+            text: "Match every pending operation?",
+            action: "Match all",
+            busyAction: "Matching...",
+            tone: "go",
+            onConfirm: () => runOperation(
+                `handle_all?combine_queues=${combineQueues}`,
+                { method: "POST" },
+                (matched) => `Matched ${matched.length} pending operation${matched.length === 1 ? "" : "s"}.`,
+            ),
+        });
+    }
+
+    function ignoreAll() {
+        setConfirmation({
+            title: "Ignore all",
+            text: "This permanently ignores every pending operation.",
+            action: "Ignore all",
+            busyAction: "Ignoring...",
+            tone: "danger",
+            onConfirm: () => runOperation("flush", { method: "DELETE" }, () => "All pending operations ignored."),
+        });
     }
 
     return (
@@ -127,7 +146,7 @@ export default function AdminOperations() {
                     </div>
                     <div className={styles.headingActions}>
                         <button className="button-primary" onClick={matchAll}>Match all</button>
-                        <button className={shared.flushButton} onClick={flushOperations}>Ignore all</button>
+                        <button className={shared.flushButton} onClick={ignoreAll}>Ignore all</button>
                     </div>
                 </div>
 
@@ -177,16 +196,8 @@ export default function AdminOperations() {
                                             </td>
                                             <td>
                                                 <div className={styles.actions}>
-                                                <button onClick={() => runOperation(
-                                                    "/operation/handle",
-                                                    operation.po_id,
-                                                    `Match "${operation.name_alt}" as an alternate of "${operation.name}"?`
-                                                )}>Match</button>
-                                                <button className={styles.delete} onClick={() => runOperation(
-                                                    "/operation/delete",
-                                                    operation.po_id,
-                                                    `Ignore this pending operation for "${operation.name_alt}"?`
-                                                )}>Ignore</button>
+                                                <button onClick={() => matchOperation(operation)}>Match</button>
+                                                <button className={styles.delete} onClick={() => ignoreOperation(operation)}>Ignore</button>
                                                 </div>
                                             </td>
                                         </tr>
@@ -197,6 +208,9 @@ export default function AdminOperations() {
                 )}
 
             </section>
+            {confirmation && (
+                <ConfirmDialog {...confirmation} onError={setError} onClose={() => setConfirmation(null)} />
+            )}
         </main>
     );
 }

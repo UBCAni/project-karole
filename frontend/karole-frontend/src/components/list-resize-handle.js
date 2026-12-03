@@ -20,7 +20,7 @@ function clampHeight(box, height) {
     return Math.round(Math.min(max, Math.max(min, height)));
 }
 
-export default function ListResizeHandle({ targetRef, value, onResize, onReset, className }) {
+export default function ListResizeHandle({ targetRef, value, onResize, onReset, className, label = "Resize the names list" }) {
     const drag = useRef(null);
 
     function startDrag(event) {
@@ -60,7 +60,7 @@ export default function ListResizeHandle({ targetRef, value, onResize, onReset, 
             className={className}
             role="separator"
             aria-orientation="horizontal"
-            aria-label="Resize the names list"
+            aria-label={label}
             aria-valuenow={value ? Math.round(value) : undefined}
             tabIndex={0}
             title="Drag to resize the list. Double-click to reset."

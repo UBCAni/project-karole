@@ -359,6 +359,7 @@ const routes = {
         });
         return [200, song];
     },
+    "GET /playlist/blocked": () => [200, []],
     "POST /playlist/keep": ({ query }) => {
         const song = songs[findIndex(Number(query.get("playlist_id")))];
         if (!song) return [404, { detail: "Playlist entry not found" }];

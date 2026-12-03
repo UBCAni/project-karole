@@ -80,6 +80,32 @@ class PlaylistInput(BaseModel):
         object.__setattr__(self, 'service', "youtube")
         return self
     
+# What the admin typed about why a song is blocked. Only admins see it.
+class BlockNote(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+# A song being blocked. `delete` also takes it out of the queue; left out (as by a page still open on
+# the old version), it stays there.
+class BlockRequest(BlockNote):
+    delete: bool = False
+
+# A link to block, checked the same way as a link being added.
+class BlockInput(BlockRequest):
+    url: str = Field(max_length=100)
+    url_id: str | None = None
+    service: str | None = None
+
+    @model_validator(mode="after")
+    def extract(self):
+        m = url_match.match(self.url)
+        if not m or not m.group(1) or m.group(1) == "videoseries":
+            raise ValueError("Invalid YouTube Video URL")
+        self.url_id = m.group(1)
+        self.service = "youtube"
+        return self
+
 class PlaylistEntry(BaseModel):
     p_id: int
     order_num: int
